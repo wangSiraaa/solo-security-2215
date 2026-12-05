@@ -1,0 +1,530 @@
+{
+  "service_definition": {
+    "service": "equipment-loans",
+    "shifts": [
+      "old-shift",
+      "new-shift"
+    ],
+    "advance_beats": [
+      1
+    ],
+    "terms": "one spare; return by end of the borrow beat"
+  },
+  "beats": [
+    {
+      "beat": 1,
+      "events": [
+        "旧端正常完成电子对件: old-order EFFECTIVE",
+        "同一登记身份换机: zhan gen1 -> gen2 (有据)",
+        "提前办确认: H-fetch (仅限第 1 拍, 值班员见证)",
+        "cal-1 校准推迟到次班"
+      ]
+    },
+    {
+      "beat": 2,
+      "events": [
+        "旧端离线, 新班在场",
+        "新端接收范围: new-order 绑定 gen2 并 EFFECTIVE",
+        "借出 spare-1, 领机号 L0001, 拍末须还 (due=2)",
+        "sample-1 试样改约到下一班",
+        "还机 L0001 @2 (读回领机号, late=False)"
+      ]
+    },
+    {
+      "beat": 3,
+      "events": [
+        "旧端第 3 拍靠原机结原活: old-order 由 gen1 终端开封",
+        "新机籍(gen2)代读旧单 -> REJECTED:BAD_RECEIPT_SIGNATURE; 备机无 zhan 私钥, 也不能接"
+      ]
+    },
+    {
+      "beat": 4,
+      "events": [
+        "共同确认再借 L0002 (消耗预约), 拍内归还; cal-1 次班补办完成"
+      ]
+    },
+    {
+      "beat": 5,
+      "events": [
+        "正适配且已授权的借用 L0003, 拍内归还",
+        "只撤 H-new 一项任务交接",
+        "交接已撤, spare-1 代做 T-new -> REJECTED:HANDOVER_NOT_PENDING",
+        "恢复同样的接班记录 H-new",
+        "恢复后 spare-1(gen1) 代做 T-new(gen2) -> REJECTED:GENERATION_MISMATCH",
+        "spare-nosock(无规定插座) 借 T-new -> REJECTED:SOCKET_MISMATCH; 停止出借"
+      ]
+    }
+  ],
+  "swap": {
+    "party": "zhan",
+    "old_generation": 1,
+    "new_generation": 2,
+    "old_key_digest": "48e716c240f2461bd735d2d074552f5dd025c4a89a06b88be8f052af85b0f300",
+    "new_key_digest": "e2e8cc9508a20e885fa846cdb4e90180fe401caeb5624052be0ebbe6cc63ef0c",
+    "tick": 1
+  },
+  "orders": {
+    "old-order": {
+      "state": "EFFECTIVE",
+      "a_gen": 1,
+      "opened_by_gen1_at": 3
+    },
+    "new-order": {
+      "state": "EFFECTIVE",
+      "a_gen": 2
+    }
+  },
+  "normal_borrows": [
+    {
+      "loan_id": "L0001",
+      "handover_id": "H-fetch",
+      "device_id": "spare-1",
+      "task_id": "T-fetch",
+      "borrower_shift": "new-shift",
+      "out_tick": 2,
+      "due_tick": 2,
+      "return_tick": 2,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 2,
+          "generation": 1,
+          "handover_id": "H-fetch",
+          "loan_id": "L0001",
+          "out_tick": 2,
+          "socket": "old-type",
+          "task_id": "T-fetch"
+        },
+        "sig": "557782a8087b862f7d40fd16ab5aca1b0de1ae48996342da277475051dd0ea110af9a4f60313c30924690b7c5070883162c2fc87c60a1b870b552611d204ce86d9f58527f0d3b6db70cbf66dfd8e850576ebaa01edd95e2307878895f61910eac524400d5521175cf0bb086756188a4f2e42831922dcc660f49f597f7cdface8"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-fetch",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": true,
+        "witness": "duty-1"
+      }
+    },
+    {
+      "loan_id": "L0002",
+      "handover_id": "H-fetch2",
+      "device_id": "spare-1",
+      "task_id": "T-fetch-2",
+      "borrower_shift": "new-shift",
+      "out_tick": 4,
+      "due_tick": 4,
+      "return_tick": 4,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 4,
+          "generation": 1,
+          "handover_id": "H-fetch2",
+          "loan_id": "L0002",
+          "out_tick": 4,
+          "socket": "old-type",
+          "task_id": "T-fetch-2"
+        },
+        "sig": "e9a5471bd31b4e8d40caeecf1911c6a7b52b61366bf21fad35c3eaf6b21f72f87ebaf91db8edeeab00bb644a0f15b509b9f51f0ba794af7af66fce7b11a27ec210995c8fa6db3f00d1350cf3310bcd8ec3a7d96c21689074ffc6f8e850fbee9fab687e060e75da8e8d443b9f78a2a5b09596bd06fa16213d7002ddf4864dea76"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-fetch-2",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": false,
+        "witness": null
+      }
+    },
+    {
+      "loan_id": "L0003",
+      "handover_id": "H-inspect",
+      "device_id": "spare-1",
+      "task_id": "T-inspect",
+      "borrower_shift": "new-shift",
+      "out_tick": 5,
+      "due_tick": 6,
+      "return_tick": 5,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 6,
+          "generation": 1,
+          "handover_id": "H-inspect",
+          "loan_id": "L0003",
+          "out_tick": 5,
+          "socket": "old-type",
+          "task_id": "T-inspect"
+        },
+        "sig": "43f2f9b3250653b44be44eef7bb8655bb955b82e366fdd0ef369f6822bbbd80ad08e1cd300b81fed199f8a8c1bddab6b7eb148be4ee9c1492bc08b47967da61a47d7a406fd1eff74455aa72175630c55df0d763266b74ec372d8de0a95445516e8deba71249a8c6bc587c224a4567277f9066d9abe5ae06c799d90b60bb763fb"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-inspect",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": false,
+        "witness": null
+      }
+    }
+  ],
+  "staggered": {
+    "advance_confirmation": {
+      "handover_id": "H-fetch",
+      "status": "PENDING",
+      "advance": true,
+      "witness": "duty-1",
+      "created_tick": 1
+    },
+    "old_terminal_duty": {
+      "order_id": "old-order",
+      "finished_by": "zhan gen-1 terminal",
+      "finished_at": 3,
+      "new_registration_verdict": "REJECTED:BAD_RECEIPT_SIGNATURE",
+      "spare_verdict": "备机无 zhan 私钥, 结构上不能接"
+    },
+    "returns": [
+      {
+        "loan_id": "L0001",
+        "return_tick": 2,
+        "late": false
+      },
+      {
+        "loan_id": "L0002",
+        "return_tick": 4,
+        "late": false
+      }
+    ]
+  },
+  "cancel_restore_stop": {
+    "cancelled": "H-new",
+    "cancelled_verdict": "REJECTED:HANDOVER_NOT_PENDING",
+    "restored": "H-new",
+    "substitution_verdict": "REJECTED:GENERATION_MISMATCH",
+    "stop_verdict": "REJECTED:SOCKET_MISMATCH"
+  },
+  "evidence_at_beat2": {
+    "handover_id": "H-fetch",
+    "task": {
+      "handover_id": "H-fetch",
+      "task_id": "T-fetch",
+      "from_shift": "old-shift",
+      "to_shift": "new-shift",
+      "required_socket": "old-type",
+      "required_generation": 1,
+      "beat_window": [
+        2,
+        2
+      ]
+    },
+    "status": "PENDING",
+    "confirmations": {
+      "out": {
+        "officer": "off-old",
+        "shift": "old-shift",
+        "valid": true
+      },
+      "in": {
+        "officer": "off-new",
+        "shift": "new-shift",
+        "valid": true
+      }
+    },
+    "device_task_matrix": [
+      {
+        "device_id": "spare-1",
+        "socket": "old-type",
+        "generation": 1,
+        "status": "IN_STOCK",
+        "can_take_task": true,
+        "reasons": []
+      },
+      {
+        "device_id": "spare-nosock",
+        "socket": "none",
+        "generation": 2,
+        "status": "IN_STOCK",
+        "can_take_task": false,
+        "reasons": [
+          "socket none != old-type",
+          "generation 2 != 1"
+        ]
+      }
+    ],
+    "swap_history": [
+      {
+        "id": 1,
+        "party_id": "zhan",
+        "tick": 0,
+        "event": "TERMINAL_REGISTERED",
+        "old_generation": null,
+        "new_generation": 1,
+        "old_key_digest": null,
+        "new_key_digest": "48e716c240f2461bd735d2d074552f5dd025c4a89a06b88be8f052af85b0f300",
+        "detail": null
+      },
+      {
+        "id": 3,
+        "party_id": "zhan",
+        "tick": 1,
+        "event": "TERMINAL_SWAPPED",
+        "old_generation": 1,
+        "new_generation": 2,
+        "old_key_digest": "48e716c240f2461bd735d2d074552f5dd025c4a89a06b88be8f052af85b0f300",
+        "new_key_digest": "e2e8cc9508a20e885fa846cdb4e90180fe401caeb5624052be0ebbe6cc63ef0c",
+        "detail": {
+          "evidence": {
+            "new_key_sig": "5858ce8225b2dab0e027e11b3c5973d041c7f8919cbadb5395c62701d09f89a3fa32c34eba2eaaa51a2c19bc9a15754dca6c9d87fa0e1bcb5d1b7a291e9235d9341f497b39e9e4224033048baee2bc0159374d817ec3b8b09b065fc4b2decb6fe6ad28916af0fb770fe13f66478d6dc34db44e294f8af41ddbb0620268521133",
+            "payload": {
+              "kind": "TERMINAL_SWAP",
+              "new_key_digest": "e2e8cc9508a20e885fa846cdb4e90180fe401caeb5624052be0ebbe6cc63ef0c",
+              "new_public_key": {
+                "bits": 1024,
+                "e": "0x10001",
+                "n": "0xcf2c0c2d3df855d455d5e4a0e4afa46c551900970590e590e549b119cc87495226b233277d5f9c4881511cf2e83c523c3f5019212cf63ffd7f92378231c64613a08da9ba8c9274479bc5e27bccb5b0af236e3304585e4aa94758ba7cd098cae34c0b38b8e561efce8a7e4f5abbb0f64b9aaf93ef00552b390b0ffccd977508a9"
+              },
+              "party": "zhan",
+              "request_tick": 1
+            },
+            "sig": "020f0e91999263e19d0333e7edc1ac3e342d1738ec1f83ed17295ffaec92de6b3568c0f3ad968536c40a10cfbf824f05cad4ad6031d81196107e46a4fb9204d76aae993cbf34b32f42f0fb42c974d721df9c4afa83b361de3dd9fd76ba34459f88fe390d71afcdcfc370c12ee335a7e26c86ab6693f7b8c55d2ae0f99dc6a3ab"
+          },
+          "request_tick": 1
+        }
+      }
+    ],
+    "unfinished_original_duties": [
+      {
+        "order_id": "old-order",
+        "party": "zhan",
+        "duty": "open the counterparty's effective original",
+        "required_generation": 1,
+        "note": "原用机责任仍未结束: only the generation-1 terminal of zhan can finish this"
+      }
+    ]
+  },
+  "deferred_business": [
+    {
+      "id": "cal-1",
+      "kind": "CALIBRATION",
+      "owner": "duty-1",
+      "state": "DONE",
+      "accepted_tick": 0,
+      "deferred_tick": 1,
+      "deferred_to": "next-shift",
+      "done_tick": 4,
+      "detail": "\"已受理校准\""
+    },
+    {
+      "id": "sample-1",
+      "kind": "SAMPLE_VALIDATION",
+      "owner": "new-shift",
+      "state": "DEFERRED",
+      "accepted_tick": 0,
+      "deferred_tick": 2,
+      "deferred_to": "next-shift",
+      "done_tick": null,
+      "detail": "\"新班试样同日交验\""
+    }
+  ],
+  "todos": [
+    {
+      "id": 1,
+      "ref_id": "cal-1",
+      "kind": "DEFERRED_CALIBRATION",
+      "detail": {
+        "business": "cal-1",
+        "deferred_to": "next-shift",
+        "reason": "唯一值班员被派去提前确认, 本拍不能完成校准; 校准方同意次班补办"
+      },
+      "tick": 1,
+      "status": "CLOSED"
+    },
+    {
+      "id": 2,
+      "ref_id": "sample-1",
+      "kind": "DEFERRED_SAMPLE_VALIDATION",
+      "detail": {
+        "business": "sample-1",
+        "deferred_to": "next-shift",
+        "reason": "第 2 拍无新口型机可借, 赶不上同日交验; 试样方接受改约"
+      },
+      "tick": 2,
+      "status": "OPEN"
+    },
+    {
+      "id": 3,
+      "ref_id": "H-new",
+      "kind": "HANDOVER_CANCELLED",
+      "detail": {
+        "reason": "只撤新设备的这一项任务交接",
+        "task_id": "T-new"
+      },
+      "tick": 5,
+      "status": "CLOSED"
+    },
+    {
+      "id": 4,
+      "ref_id": "T-new",
+      "kind": "SUBSTITUTION_REFUSED",
+      "detail": {
+        "device_generation": 1,
+        "device_id": "spare-1",
+        "handover_id": "H-new",
+        "required_generation": 2
+      },
+      "tick": 5,
+      "status": "OPEN"
+    },
+    {
+      "id": 5,
+      "ref_id": "T-new",
+      "kind": "LENDING_STOPPED",
+      "detail": {
+        "device_id": "spare-nosock",
+        "device_socket": "none",
+        "handover_id": "H-new",
+        "required_socket": "new-type"
+      },
+      "tick": 5,
+      "status": "OPEN"
+    }
+  ],
+  "outbound_log": [
+    {
+      "loan_id": "L0001",
+      "handover_id": "H-fetch",
+      "device_id": "spare-1",
+      "task_id": "T-fetch",
+      "borrower_shift": "new-shift",
+      "out_tick": 2,
+      "due_tick": 2,
+      "return_tick": 2,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 2,
+          "generation": 1,
+          "handover_id": "H-fetch",
+          "loan_id": "L0001",
+          "out_tick": 2,
+          "socket": "old-type",
+          "task_id": "T-fetch"
+        },
+        "sig": "557782a8087b862f7d40fd16ab5aca1b0de1ae48996342da277475051dd0ea110af9a4f60313c30924690b7c5070883162c2fc87c60a1b870b552611d204ce86d9f58527f0d3b6db70cbf66dfd8e850576ebaa01edd95e2307878895f61910eac524400d5521175cf0bb086756188a4f2e42831922dcc660f49f597f7cdface8"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-fetch",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": true,
+        "witness": "duty-1"
+      }
+    },
+    {
+      "loan_id": "L0002",
+      "handover_id": "H-fetch2",
+      "device_id": "spare-1",
+      "task_id": "T-fetch-2",
+      "borrower_shift": "new-shift",
+      "out_tick": 4,
+      "due_tick": 4,
+      "return_tick": 4,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 4,
+          "generation": 1,
+          "handover_id": "H-fetch2",
+          "loan_id": "L0002",
+          "out_tick": 4,
+          "socket": "old-type",
+          "task_id": "T-fetch-2"
+        },
+        "sig": "e9a5471bd31b4e8d40caeecf1911c6a7b52b61366bf21fad35c3eaf6b21f72f87ebaf91db8edeeab00bb644a0f15b509b9f51f0ba794af7af66fce7b11a27ec210995c8fa6db3f00d1350cf3310bcd8ec3a7d96c21689074ffc6f8e850fbee9fab687e060e75da8e8d443b9f78a2a5b09596bd06fa16213d7002ddf4864dea76"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-fetch-2",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": false,
+        "witness": null
+      }
+    },
+    {
+      "loan_id": "L0003",
+      "handover_id": "H-inspect",
+      "device_id": "spare-1",
+      "task_id": "T-inspect",
+      "borrower_shift": "new-shift",
+      "out_tick": 5,
+      "due_tick": 6,
+      "return_tick": 5,
+      "late": 0,
+      "status": "RETURNED",
+      "slip": {
+        "payload": {
+          "borrower_shift": "new-shift",
+          "device_id": "spare-1",
+          "due_tick": 6,
+          "generation": 1,
+          "handover_id": "H-inspect",
+          "loan_id": "L0003",
+          "out_tick": 5,
+          "socket": "old-type",
+          "task_id": "T-inspect"
+        },
+        "sig": "43f2f9b3250653b44be44eef7bb8655bb955b82e366fdd0ef369f6822bbbd80ad08e1cd300b81fed199f8a8c1bddab6b7eb148be4ee9c1492bc08b47967da61a47d7a406fd1eff74455aa72175630c55df0d763266b74ec372d8de0a95445516e8deba71249a8c6bc587c224a4567277f9066d9abe5ae06c799d90b60bb763fb"
+      },
+      "slip_valid": true,
+      "device": {
+        "socket": "old-type",
+        "generation": 1
+      },
+      "handover": {
+        "task_id": "T-inspect",
+        "from_shift": "old-shift",
+        "to_shift": "new-shift",
+        "advance": false,
+        "witness": null
+      }
+    }
+  ]
+}
