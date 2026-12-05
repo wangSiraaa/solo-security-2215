@@ -92,6 +92,35 @@
 * **新机不会被误读**：换机后开的新订单绑定新代次，入柜封包也封到新代次钥匙；
   旧终端对新订单的授权/凭据一律 `BAD_SIGNATURE` / `BAD_RECEIPT_SIGNATURE`。
 
+## 备机借用（器材台 / 备机交接岗）
+
+`fair_exchange/loandesk.py` 是与代存柜共用逻辑拍（tick）的借机服务，SQLite 落盘、
+可重启：
+
+* **启用前定好**：`define_service` 须两班的获准交接员各自签名接受同一套服务定
+  义，否则任何交接/借用都不受理（`SERVICE_UNDEFINED`）。
+* **交接凭证（受限交接依据）**：`establish_handover` 把一次任务交接限定到确切的
+  任务段、插座规格、设备代次与可用拍窗口，须**两个真实合法的当班接班确认**（两班
+  登记交接员各自签名、条款逐项相符）。提前办确认只在配置拍（默认第 1 拍）且须值
+  班员见证签名；否则两条确认须在实际借机当拍共同签署。
+* **借出**：`borrow` 消费交接凭证（一次性），核拍窗口、设备代次与插座；库存机没
+  有规定插座即 `SOCKET_MISMATCH`——**停止出借**并留下可查待办（`todos`）；代次不
+  合即 `GENERATION_MISMATCH`（该机不能代做）。借出时签发**领机号**与器材台签名的
+  领机单。
+* **还机读回**：`return_device` 校验领机单签名与内容（`SLIP_MISMATCH` 拒收），记
+  实际还机拍与是否逾期。
+* **撤与恢复**：`cancel_handover` 只撤指定那一项交接；`restore_handover` 把同一
+  条接班记录恢复为待办。
+* **证据**：`handover_evidence` 引用换机历史、复核两条接班确认、列出原用机仍未
+  结束的职责（生效订单尚未由绑定代次的终端开封），并给出每台库存机能否接该任务
+  段的判定。
+* **出库记录**：`outbound_record(领机号)` / `outbound_log()` 查回实际出库与归还。
+
+`fair_exchange/shift_scenarios.py` 在同一套服务上重放错峰排程（第 1 拍提前确认
+与值班员冲突→校准次班补办；第 2 拍借还仅此一台的替用机、试样改约；第 3 拍旧端
+靠原机结原活；第 4 拍共同确认再借并消耗预约；第 5 拍正适配借用、撤一项/不能代
+做/恢复/无插座停止出借），记录见 `records/shift_borrow_log.json`。
+
 ## 台账分得清
 
 每条 `ledger` 记录有 `tick / event / party / ver / digest`：
@@ -131,12 +160,14 @@ python3 -m fair_exchange.cli --root W opens    --order o
 
 | 文件 | 职责 |
 |---|---|
-| `fair_exchange/vault.py` | 状态机、成对生效、凭证、开封校验、台账、查单 |
-| `fair_exchange/terminal.py` | 各当事人私钥、封装、签名凭据、开封 |
+| `fair_exchange/vault.py` | 状态机、成对生效、凭证、开封校验、台账、查单、换机登记 |
+| `fair_exchange/terminal.py` | 各当事人私钥、封装、签名凭据、开封、换机请求 |
 | `fair_exchange/crypto.py` | RSA-1024 / PKCS#1 v1.5（纯 Python，仅用于演示分离） |
 | `fair_exchange/seal.py` | 封包对称加密（HMAC-SHA256 流 + 标签） |
-| `fair_exchange/session.py` | 绑定 Vault 与文件化 Terminal 的编排层 |
+| `fair_exchange/session.py` | 绑定 Vault 与文件化 Terminal 的编排层（按代次存档钥匙） |
 | `fair_exchange/scenarios.py` | 同一入柜事实的四种政策/复联重放 |
+| `fair_exchange/loandesk.py` | 备机交接岗：交接凭证、借还、领机号、待办、证据、出库记录 |
+| `fair_exchange/shift_scenarios.py` | 错峰借用排程重放与验收重试 |
 | `fair_exchange/cli.py` | 分步 CLI，支持跨进程重启 |
 
 > 密码学说明：环境无可用密码库，`crypto.py` 为纯 Python 的 RSA-1024 + PKCS#1
