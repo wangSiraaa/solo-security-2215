@@ -74,6 +74,24 @@
 即 `TOKEN_EXPIRED` 并写 `OPEN_REJECTED` 台账），**不会**写入 `opens`。即使摘要是同
 版同包的，过期领取凭证也记不了它已读。
 
+## 有据的换机入口（终端代次）
+
+`swap_terminal(party, new_public_key, swap_request, tick)` 让**同一登记身份**更换
+终端（换平板），而不是重新登记——`register_party` 对已有身份只会回 `PARTY_EXISTS`
+（见 `records/baseline_handover_trial.json` 的基准试读）。
+
+* **有据**：换机请求须带两个签名——旧终端签（身份授权更换）、新钥匙签（公示的新
+  钥匙确受控制）；请求原文存入 `terminals.evidence`，并写 `terminal_events`
+  （`TERMINAL_SWAPPED`，含新旧代次与钥匙摘要）。`terminal_history(party)` 给出全
+  部换机历史。
+* **代次分清**：每张订单在开单时绑定双方当时的终端代次（`orders.a_gen/b_gen`，
+  状态查询可见）。授权与开封凭据一律按**订单绑定的代次**对应的公钥校验。
+* **原版仍可办完**：换机前已成对生效的订单绑定旧代次，旧终端（退役但钥匙仍在
+  `keys/<party>.gen<N>.json`）照常 `claim`/`open`；新终端给旧订单签的凭据会被
+  `BAD_RECEIPT_SIGNATURE` 拒绝。
+* **新机不会被误读**：换机后开的新订单绑定新代次，入柜封包也封到新代次钥匙；
+  旧终端对新订单的授权/凭据一律 `BAD_SIGNATURE` / `BAD_RECEIPT_SIGNATURE`。
+
 ## 台账分得清
 
 每条 `ledger` 记录有 `tick / event / party / ver / digest`：

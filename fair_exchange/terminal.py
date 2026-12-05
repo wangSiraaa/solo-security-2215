@@ -17,11 +17,14 @@ from typing import Any, Dict
 
 from . import seal
 from .crypto import (
+    canonical_json,
     decrypt,
     encrypt,
+    key_digest,
     keygen,
     public_part,
     sha256_hex,
+    sign,
     sign_payload,
 )
 
@@ -80,6 +83,32 @@ class Terminal:
             "b_digest": b_digest,
         }
         return sign_payload(payload, self.key)
+
+    # -- terminal replacement (换机) ------------------------------------------
+
+    def make_swap_request(self, new_terminal: "Terminal", request_tick: int) -> Dict[str, Any]:
+        """Evidenced replacement request for the *same* registered identity.
+
+        The old (current) terminal signs the request -- proving the identity
+        authorises the swap -- and the new terminal signs the same payload,
+        proving the published new key is actually controlled.  The vault keeps
+        this request as the swap's evidence (有据).
+        """
+        if new_terminal.party_id != self.party_id:
+            raise ValueError("a swap request must keep the same registered identity")
+        new_pub = new_terminal.public()
+        payload = {
+            "kind": "TERMINAL_SWAP",
+            "party": self.party_id,
+            "new_public_key": new_pub,
+            "new_key_digest": key_digest(new_pub),
+            "request_tick": request_tick,
+        }
+        return {
+            "payload": payload,
+            "sig": sign(canonical_json(payload), self.key),
+            "new_key_sig": sign(canonical_json(payload), new_terminal.key),
+        }
 
     # -- claim / open --------------------------------------------------------
 
