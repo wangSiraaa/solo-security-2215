@@ -1,0 +1,39 @@
+{
+  "code_under_test": "/workspace/.worktrees/handover-trial/fair_exchange/__init__.py",
+  "steps": {
+    "pairing_by_old_terminal": {
+      "state": "EFFECTIVE",
+      "effective_tick": 1,
+      "opened_by": "zhan",
+      "opened_plaintext": "counterparty original",
+      "opens_count": 1
+    },
+    "replacement_attempt": {
+      "entry_point": "register_party (baseline 唯一入口)",
+      "identity": "zhan",
+      "new_public_key": {
+        "n": "0xad8dd14053794d7dd81971e33930b9b79983404c76bd7df142ebcb546c51764b76615ca3bb361cda3b3630a6eb3d6b1ae51ca527f3dff5822f425e600e58649da59cf26a84b1ed9e8666602ccad436929e0d9f350822cf4b366203df60d7d824d7dd85408efad1590279fb013c80d136fbc32b3b6c56c3a34927b6ce2dc1ea73",
+        "e": "0x10001",
+        "bits": 1024
+      },
+      "registry_reply": {
+        "ok": false,
+        "error": "PARTY_EXISTS",
+        "message": "zhan"
+      }
+    },
+    "old_device_basis": {
+      "public_key_unchanged": true,
+      "stored_public_key": {
+        "bits": 1024,
+        "e": "0x10001",
+        "n": "0x977aabcc3627db2875f96ccbb89b93a867211d8845847798d626d336d3cadd9a4fb523de295df0fbbbad920f73eaa96ec57842d7c25c780204310c62a4c92c607b8508bd3ce1ab0aa82f1742eb73f8f83c7451534e08e885a293f1aaf153668a55049d05a804ac10a5e77749441a66e165e17da86fcc2e66f039545e37c20ebd"
+      },
+      "order_state_after_attempt": "EFFECTIVE",
+      "opens_after_attempt": 1,
+      "ledger_unchanged": true,
+      "ledger_events": 12
+    }
+  },
+  "conclusion": "基准登记台没有换机入口：同一身份再次登记被 PARTY_EXISTS 拒绝；旧设备的公钥、已生效订单与台账均未被动。"
+}
