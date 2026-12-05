@@ -31,7 +31,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional
 
 from . import seal
-from .crypto import canonical_json, encrypt, sha256_hex, verify_payload
+from .crypto import canonical_json, encrypt, key_digest, sha256_hex, verify_payload
 
 # order states
 COLLECTING = "COLLECTING"   # not both versions present yet
@@ -59,6 +59,27 @@ CREATE TABLE IF NOT EXISTS parties(
     party_id TEXT PRIMARY KEY,
     public_key TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS terminals(
+    party_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    public_key TEXT NOT NULL,
+    key_digest TEXT NOT NULL,
+    registered_tick INTEGER NOT NULL,
+    retired_tick INTEGER,
+    evidence TEXT,
+    PRIMARY KEY(party_id, generation)
+);
+CREATE TABLE IF NOT EXISTS terminal_events(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_id TEXT NOT NULL,
+    tick INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    old_generation INTEGER,
+    new_generation INTEGER,
+    old_key_digest TEXT,
+    new_key_digest TEXT,
+    detail TEXT
+);
 CREATE TABLE IF NOT EXISTS orders(
     order_id TEXT PRIMARY KEY,
     party_a TEXT NOT NULL,
@@ -70,7 +91,9 @@ CREATE TABLE IF NOT EXISTS orders(
     hold_until INTEGER,
     policy TEXT NOT NULL DEFAULT 'NONE',
     expiry_action TEXT NOT NULL DEFAULT 'ABORT',
-    created_tick INTEGER NOT NULL
+    created_tick INTEGER NOT NULL,
+    a_gen INTEGER,
+    b_gen INTEGER
 );
 CREATE TABLE IF NOT EXISTS versions(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,6 +174,27 @@ class Vault:
         self.conn = sqlite3.connect(path, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_SCHEMA)
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Bring pre-swap cabinets forward: orders created before terminal
+        generations existed are bound to generation 1 (the only one that
+        existed), and the terminal registry is backfilled from ``parties``."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(orders)")}
+        if "a_gen" not in cols:
+            self.conn.execute("ALTER TABLE orders ADD COLUMN a_gen INTEGER")
+            self.conn.execute("ALTER TABLE orders ADD COLUMN b_gen INTEGER")
+            self.conn.execute("UPDATE orders SET a_gen=1, b_gen=1 WHERE a_gen IS NULL")
+        for row in self.conn.execute("SELECT party_id, public_key FROM parties").fetchall():
+            if self.conn.execute(
+                    "SELECT 1 FROM terminals WHERE party_id=? AND generation=1",
+                    (row["party_id"],)).fetchone() is None:
+                pub = json.loads(row["public_key"])
+                self.conn.execute(
+                    "INSERT INTO terminals(party_id,generation,public_key,key_digest,"
+                    "registered_tick,evidence) VALUES(?,?,?,?,?,?)",
+                    (row["party_id"], 1, row["public_key"], key_digest(pub), 0, None),
+                )
 
     def close(self) -> None:
         self.conn.close()
@@ -199,6 +243,45 @@ class Vault:
             raise VaultError("NO_PARTY", f"unknown party {party}")
         return json.loads(row["public_key"])
 
+    def _party_pub_at(self, party: str, generation: int) -> Dict[str, Any]:
+        row = self.conn.execute(
+            "SELECT public_key FROM terminals WHERE party_id=? AND generation=?",
+            (party, generation)).fetchone()
+        if row is None:
+            raise VaultError("NO_SUCH_GENERATION",
+                             f"{party} has no terminal generation {generation}")
+        return json.loads(row["public_key"])
+
+    def party_public_key(self, party: str, generation: Optional[int] = None) -> Dict[str, Any]:
+        """The party's current public key, or the key of a specific generation."""
+        if generation is None:
+            return self._party_pub(party)
+        return self._party_pub_at(party, generation)
+
+    def _current_gen(self, party: str) -> int:
+        row = self.conn.execute(
+            "SELECT generation FROM terminals WHERE party_id=? AND retired_tick IS NULL "
+            "ORDER BY generation DESC LIMIT 1", (party,)).fetchone()
+        if row is None:
+            raise VaultError("NO_PARTY", f"unknown party {party}")
+        return row["generation"]
+
+    def order_party_generation(self, order_id: str, party: str) -> int:
+        """Which terminal generation of ``party`` an order is bound to."""
+        order = self._order(order_id)
+        if party == order["party_a"]:
+            return order["a_gen"]
+        if party == order["party_b"]:
+            return order["b_gen"]
+        raise VaultError("NOT_IN_ORDER", f"{party} is not a party to {order_id}")
+
+    def _order_gen(self, order: sqlite3.Row, party: str) -> int:
+        if party == order["party_a"]:
+            return order["a_gen"]
+        if party == order["party_b"]:
+            return order["b_gen"]
+        raise VaultError("NOT_IN_ORDER", f"{party} is not a party to {order['order_id']}")
+
     def _other(self, order: sqlite3.Row, party: str) -> str:
         a, b = order["party_a"], order["party_b"]
         if party == a:
@@ -230,6 +313,116 @@ class Vault:
                 "INSERT INTO parties(party_id,public_key) VALUES(?,?)",
                 (party_id, canonical_json(public_key).decode()),
             )
+            self.conn.execute(
+                "INSERT INTO terminals(party_id,generation,public_key,key_digest,"
+                "registered_tick,evidence) VALUES(?,?,?,?,?,?)",
+                (party_id, 1, canonical_json(public_key).decode(),
+                 key_digest(public_key), 0, None),
+            )
+            self._terminal_event(party_id, 0, "TERMINAL_REGISTERED",
+                                 None, 1, None, key_digest(public_key), None)
+
+    def _terminal_event(self, party_id: str, tick: int, event: str,
+                        old_gen: Optional[int], new_gen: Optional[int],
+                        old_digest: Optional[str], new_digest: Optional[str],
+                        detail: Any) -> None:
+        self.conn.execute(
+            "INSERT INTO terminal_events(party_id,tick,event,old_generation,new_generation,"
+            "old_key_digest,new_key_digest,detail) VALUES(?,?,?,?,?,?,?,?)",
+            (party_id, tick, event, old_gen, new_gen, old_digest, new_digest,
+             canonical_json(detail).decode() if detail is not None else None),
+        )
+
+    # -- terminal replacement (有据的换机入口) --------------------------------
+
+    def swap_terminal(self, party_id: str, new_public_key: Dict[str, Any],
+                      swap_request: Dict[str, Any], tick: int) -> Dict[str, Any]:
+        """Replace the terminal of an already-registered identity, with evidence.
+
+        ``swap_request`` must name the new public key and carry **two**
+        signatures over the same payload: one by the current (old) terminal --
+        the identity authorises the swap -- and one by the new key -- the
+        published material is actually controlled.  The request is stored as
+        the swap's evidence.  Existing orders keep the generation they were
+        opened with; only orders opened afterwards bind the new generation.
+        """
+        with self._tx():
+            self._party_pub(party_id)  # NO_PARTY if the identity is unknown
+            old_gen = self._current_gen(party_id)
+            old_pub = self._party_pub_at(party_id, old_gen)
+            old_digest = key_digest(old_pub)
+            new_digest = key_digest(new_public_key)
+            if new_digest == old_digest:
+                raise VaultError("SAME_KEY", "the replacement publishes the same key")
+            if self.conn.execute(
+                    "SELECT 1 FROM terminals WHERE party_id=? AND key_digest=?",
+                    (party_id, new_digest)).fetchone():
+                raise VaultError("KEY_ALREADY_REGISTERED",
+                                 "this key was already registered for the identity")
+            payload = (swap_request or {}).get("payload") or {}
+            if (payload.get("kind") != "TERMINAL_SWAP"
+                    or payload.get("party") != party_id
+                    or payload.get("new_public_key") != new_public_key
+                    or payload.get("new_key_digest") != new_digest):
+                raise VaultError("SWAP_REQUEST_MISMATCH",
+                                 "swap request does not name this identity and new key")
+            # the old terminal must authorise, the new key must prove control
+            if not verify_payload({"payload": payload, "sig": swap_request.get("sig")},
+                                  old_pub):
+                raise VaultError("BAD_SWAP_SIGNATURE",
+                                 "swap request not signed by the current terminal")
+            if not verify_payload({"payload": payload, "sig": swap_request.get("new_key_sig")},
+                                  new_public_key):
+                raise VaultError("BAD_SWAP_SIGNATURE",
+                                 "new key did not sign the swap request (no proof of control)")
+            new_gen = old_gen + 1
+            evidence = canonical_json(swap_request).decode()
+            self.conn.execute(
+                "UPDATE terminals SET retired_tick=? WHERE party_id=? AND generation=?",
+                (tick, party_id, old_gen),
+            )
+            self.conn.execute(
+                "INSERT INTO terminals(party_id,generation,public_key,key_digest,"
+                "registered_tick,evidence) VALUES(?,?,?,?,?,?)",
+                (party_id, new_gen, canonical_json(new_public_key).decode(),
+                 new_digest, tick, evidence),
+            )
+            self.conn.execute(
+                "UPDATE parties SET public_key=? WHERE party_id=?",
+                (canonical_json(new_public_key).decode(), party_id),
+            )
+            self._terminal_event(party_id, tick, "TERMINAL_SWAPPED",
+                                 old_gen, new_gen, old_digest, new_digest,
+                                 {"request_tick": payload.get("request_tick"),
+                                  "evidence": swap_request})
+            return {
+                "party": party_id, "old_generation": old_gen, "new_generation": new_gen,
+                "old_key_digest": old_digest, "new_key_digest": new_digest, "tick": tick,
+            }
+
+    def terminal_history(self, party_id: str) -> Dict[str, Any]:
+        """换机历史: every registered generation (with its evidence) and event."""
+        self._party_pub(party_id)
+        gens = []
+        for r in self.conn.execute(
+                "SELECT * FROM terminals WHERE party_id=? ORDER BY generation",
+                (party_id,)).fetchall():
+            d = dict(r)
+            d["public_key"] = json.loads(d["public_key"])
+            if d["evidence"] is not None:
+                d["evidence"] = json.loads(d["evidence"])
+            gens.append(d)
+        events = []
+        for r in self.conn.execute(
+                "SELECT * FROM terminal_events WHERE party_id=? ORDER BY id",
+                (party_id,)).fetchall():
+            d = dict(r)
+            if d["detail"] is not None:
+                d["detail"] = json.loads(d["detail"])
+            events.append(d)
+        current = self._current_gen(party_id)
+        return {"party": party_id, "current_generation": current,
+                "generations": gens, "events": events}
 
     def open_order(self, order_id: str, party_a: str, party_b: str,
                    retention_ticks: int, tick: int) -> None:
@@ -242,13 +435,20 @@ class Vault:
                 raise VaultError("BAD_RETENTION", "retention must be positive")
             self._party_pub(party_a)
             self._party_pub(party_b)
+            # the order binds, for each side, the terminal generation that is
+            # current *now*: authorisations and open-receipts for this order
+            # will always be checked against that generation's key, even if a
+            # terminal is replaced later.
+            gen_a, gen_b = self._current_gen(party_a), self._current_gen(party_b)
             self.conn.execute(
-                "INSERT INTO orders(order_id,party_a,party_b,retention_ticks,state,created_tick) "
-                "VALUES(?,?,?,?,?,?)",
-                (order_id, party_a, party_b, retention_ticks, COLLECTING, tick),
+                "INSERT INTO orders(order_id,party_a,party_b,retention_ticks,state,"
+                "created_tick,a_gen,b_gen) VALUES(?,?,?,?,?,?,?,?)",
+                (order_id, party_a, party_b, retention_ticks, COLLECTING, tick,
+                 gen_a, gen_b),
             )
             self._ledger(order_id, tick, "ORDER_OPENED", detail={
                 "party_a": party_a, "party_b": party_b, "retention_ticks": retention_ticks,
+                "a_gen": gen_a, "b_gen": gen_b,
             })
 
     def set_policy(self, order_id: str, policy: str, tick: int,
@@ -385,9 +585,10 @@ class Vault:
     # -- authorisations ------------------------------------------------------
 
     def _valid_auths(self, order_id: str, kind: str, va: sqlite3.Row,
-                     vb: sqlite3.Row) -> Dict[str, sqlite3.Row]:
+                     vb: sqlite3.Row, order: sqlite3.Row) -> Dict[str, sqlite3.Row]:
         """Non-revoked, signature-verified authorisations that name *exactly*
-        the current pair (same ids and same digests)."""
+        the current pair (same ids and same digests).  Signatures are checked
+        against the terminal generation the order is bound to."""
         rows = self.conn.execute(
             "SELECT * FROM auths WHERE order_id=? AND kind=? AND revoked=0",
             (order_id, kind),
@@ -402,8 +603,9 @@ class Vault:
                     or payload.get("a_digest") != va["digest"]
                     or payload.get("b_digest") != vb["digest"]):
                 continue
+            gen = self._order_gen(order, r["party"])
             if not verify_payload({"payload": payload, "sig": r["sig"]},
-                                  self._party_pub(r["party"])):
+                                  self._party_pub_at(r["party"], gen)):
                 continue
             out[r["party"]] = r
         return out
@@ -411,8 +613,12 @@ class Vault:
     def submit_auth(self, order_id: str, party: str, signed: Dict[str, Any],
                     tick: int) -> None:
         """Record a signed delegation or confirmation. The signed payload must
-        name the currently stored version ids *and digests*."""
-        if not verify_payload(signed, self._party_pub(party)):
+        name the currently stored version ids *and digests*, and the signature
+        must verify against the terminal generation the order is bound to --
+        a replaced terminal cannot speak for an order of another generation."""
+        order = self._order(order_id)
+        gen = self._order_gen(order, party)
+        if not verify_payload(signed, self._party_pub_at(party, gen)):
             raise VaultError("BAD_SIGNATURE", "authorisation signature does not verify")
         payload = signed["payload"]
         kind = payload.get("kind")
@@ -494,21 +700,21 @@ class Vault:
                 "a_digest": va["digest"], "b_digest": vb["digest"],
             })
         # 1) both final confirmations -> mandatory settlement, any policy
-        confirmations = self._valid_auths(order_id, CONFIRMATION, va, vb)
+        confirmations = self._valid_auths(order_id, CONFIRMATION, va, vb, order)
         if all(p in confirmations for p in (order["party_a"], order["party_b"])):
             self._settle(order_id, tick, reason="BOTH_CONFIRMED")
             return
         policy = order["policy"]
         # 2) EARLY policy: a pair of live delegations may lock now
         if policy == EARLY:
-            delegations = self._valid_auths(order_id, DELEGATION, va, vb)
+            delegations = self._valid_auths(order_id, DELEGATION, va, vb, order)
             if all(p in delegations for p in (order["party_a"], order["party_b"])):
                 self._settle(order_id, tick, reason="DELEGATION_LOCK")
                 return
         # 3) HOLD policy: on expiry the settler's pre-chosen action runs
         if policy == HOLD and order["hold_until"] is not None and tick >= order["hold_until"]:
             if order["expiry_action"] == EXPIRE_FALLBACK_LOCK:
-                delegations = self._valid_auths(order_id, DELEGATION, va, vb)
+                delegations = self._valid_auths(order_id, DELEGATION, va, vb, order)
                 if all(p in delegations for p in (order["party_a"], order["party_b"])):
                     self._settle(order_id, tick, reason="HOLD_EXPIRY_FALLBACK_LOCK")
                     return
@@ -621,7 +827,10 @@ class Vault:
             raise VaultError("NOT_EFFECTIVE", "no effective exchange")
         # the receipt must be signed by the party itself -- the vault only has
         # the public key, so it cannot fabricate this on the party's behalf.
-        if not verify_payload(signed_receipt, self._party_pub(party)):
+        # the key checked is the one of the terminal generation the order is
+        # bound to: a newer/older device cannot report a read for this order.
+        gen = self._order_gen(order, party)
+        if not verify_payload(signed_receipt, self._party_pub_at(party, gen)):
             raise VaultError("BAD_RECEIPT_SIGNATURE", "receipt not signed by party")
         rp = signed_receipt["payload"]
         if rp.get("order_id") != order_id or rp.get("party") != party:
@@ -667,6 +876,7 @@ class Vault:
         return {
             "order_id": order_id,
             "party_a": order["party_a"], "party_b": order["party_b"],
+            "a_gen": order["a_gen"], "b_gen": order["b_gen"],
             "state": order["state"],
             "retention_ticks": order["retention_ticks"],
             "effective_tick": order["effective_tick"],

@@ -102,6 +102,11 @@ def public_part(key: Dict[str, Any]) -> Dict[str, Any]:
     return {"n": key["n"], "e": key["e"], "bits": key.get("bits", 1024)}
 
 
+def key_digest(pub: Dict[str, Any]) -> str:
+    """Stable digest of a public key -- how the registry names a device."""
+    return sha256_hex(canonical_json(pub))
+
+
 # DigestInfo prefix for SHA-256 (PKCS#1 v1.5)
 _SHA256_DER_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 

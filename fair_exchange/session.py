@@ -34,24 +34,48 @@ class Session:
 
     # -- identity ------------------------------------------------------------
 
-    def _key_path(self, party: str) -> str:
-        return os.path.join(self.root, "keys", f"{party}.json")
+    def _key_path(self, party: str, generation: Optional[int] = None) -> str:
+        if generation is None:
+            return os.path.join(self.root, "keys", f"{party}.json")
+        return os.path.join(self.root, "keys", f"{party}.gen{generation}.json")
 
     def add_party(self, party: str, bits: int = 1024) -> Terminal:
         t = Terminal.create(party, bits)
         t.save(self._key_path(party))
+        t.save(self._key_path(party, generation=1))
         self.vault.register_party(party, t.public())
         return t
 
-    def party(self, party: str) -> Terminal:
-        return Terminal.load(party, self._key_path(party))
+    def party(self, party: str, generation: Optional[int] = None) -> Terminal:
+        """Load the party's current terminal, or the terminal of a specific
+        generation (kept on disk so retired devices remain usable for the
+        orders bound to them)."""
+        return Terminal.load(party, self._key_path(party, generation))
 
     def parties(self) -> List[str]:
         d = os.path.join(self.root, "keys")
-        return sorted(f[:-5] for f in os.listdir(d) if f.endswith(".json"))
+        return sorted(f[:-5] for f in os.listdir(d)
+                      if f.endswith(".json") and ".gen" not in f)
 
-    def public_key(self, party: str) -> Dict:
-        return self.vault._party_pub(party)
+    def public_key(self, party: str, generation: Optional[int] = None) -> Dict:
+        return self.vault.party_public_key(party, generation)
+
+    # -- terminal replacement (换机) ------------------------------------------
+
+    def swap_terminal(self, party: str, tick: int, bits: int = 1024) -> Dict:
+        """Replace the party's terminal with a fresh device, keeping the same
+        registered identity.  The old terminal signs the swap (identity
+        authorises), the new one co-signs (key is controlled); the vault
+        stores the request as evidence and bumps the generation."""
+        old_terminal = self.party(party)
+        old_gen = self.vault.terminal_history(party)["current_generation"]
+        new_terminal = Terminal.create(party, bits)
+        request = old_terminal.make_swap_request(new_terminal, tick)
+        rec = self.vault.swap_terminal(party, new_terminal.public(), request, tick)
+        new_terminal.save(self._key_path(party))
+        new_terminal.save(self._key_path(party, generation=rec["new_generation"]))
+        assert rec["old_generation"] == old_gen
+        return rec
 
     # -- order lifecycle -----------------------------------------------------
 
@@ -68,7 +92,12 @@ class Session:
 
     def deposit(self, order_id: str, party: str, plaintext: bytes, tick: int) -> Dict:
         recipient = self._counterparty(order_id, party)
-        prep = self.party(party).prepare_deposit(self.public_key(recipient), plaintext)
+        # the packet is sealed to the recipient key of the generation the
+        # *order* is bound to, so an order opened before a swap is still
+        # sealed to the original terminal, and a post-swap order to the new one.
+        recipient_gen = self.vault.order_party_generation(order_id, recipient)
+        prep = self.party(party).prepare_deposit(
+            self.public_key(recipient, generation=recipient_gen), plaintext)
         return self.vault.deposit(order_id, party, recipient, prep["digest"],
                                   prep["ciphertext"], prep["envelope"], tick)
 
@@ -95,14 +124,16 @@ class Session:
 
     def delegate(self, order_id: str, party: str, tick: int) -> None:
         st, va, vb = self._current_pair(order_id)
-        signed = self.party(party).make_auth(
+        gen = self.vault.order_party_generation(order_id, party)
+        signed = self.party(party, generation=gen).make_auth(
             "DELEGATION", order_id, self._counterparty(order_id, party),
             va["id"], vb["id"], va["digest"], vb["digest"])
         self.vault.submit_auth(order_id, party, signed, tick)
 
     def confirm(self, order_id: str, party: str, tick: int) -> None:
         st, va, vb = self._current_pair(order_id)
-        signed = self.party(party).make_auth(
+        gen = self.vault.order_party_generation(order_id, party)
+        signed = self.party(party, generation=gen).make_auth(
             "CONFIRMATION", order_id, self._counterparty(order_id, party),
             va["id"], vb["id"], va["digest"], vb["digest"])
         self.vault.submit_auth(order_id, party, signed, tick)
@@ -124,10 +155,13 @@ class Session:
                 return t
         raise VaultError("NO_TOKEN", "no claim token for this party")
 
-    def claim_and_open(self, order_id: str, party: str, tick: int) -> Dict:
+    def claim_and_open(self, order_id: str, party: str, tick: int,
+                       generation: Optional[int] = None) -> Dict:
         tok = self.claim_token(order_id, party)
         claim = self.vault.claim(order_id, party, tok["id"], tick)
-        opened = self.party(party).open_claimed(claim)
+        if generation is None:
+            generation = self.vault.order_party_generation(order_id, party)
+        opened = self.party(party, generation=generation).open_claimed(claim)
         rec = self.vault.report_open(order_id, party, tok["id"], claim["read_ver"],
                                      claim["digest"], opened["receipt"], tick)
         rec["plaintext"] = opened["plaintext"]
@@ -145,10 +179,11 @@ class Session:
         return self.claim_and_open(order_id, party, tick)
 
     def record_read(self, order_id: str, party: str, token_id: str, read_ver: int,
-                    digest: str, plaintext: bytes, tick: int) -> Dict:
+                    digest: str, plaintext: bytes, tick: int,
+                    generation: Optional[int] = None) -> Dict:
         """Build a party-signed receipt and attempt to record it. Used to test
         that an expired credential cannot back a recorded read."""
-        terminal = self.party(party)
+        terminal = self.party(party, generation=generation)
         receipt = terminal.sign_receipt(order_id, token_id, read_ver, digest, plaintext)
         return self.vault.report_open(order_id, party, token_id, read_ver, digest,
                                       receipt, tick)
